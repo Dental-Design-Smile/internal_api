@@ -18,48 +18,54 @@ if ($crm === '' || !isset($crmConfig[$crm])) {
     exit;
 }
 
-$user = $_GET['user'] ?? null;
-if (!$user || !ctype_digit((string)$user)) {
-    http_response_code(400);
-    echo json_encode(["error" => "Falta o invalido 'user'"]);
-    exit;
-}
-$user = (int) $user;
+// ecl no filtra por usuario: solo por categoría UTILITY.
+$isEcl = $crm === 'ecl';
 
 $ini = parse_ini_file(__DIR__ . '/app.ini');
 
-$mysqli = new mysqli($ini['servername'], $ini['db_user'], $ini['db_password'], $crmConfig[$crm]['db']);
+$tagFilter = null;
+if (!$isEcl) {
+    $user = $_GET['user'] ?? null;
+    if (!$user || !ctype_digit((string)$user)) {
+        http_response_code(400);
+        echo json_encode(["error" => "Falta o invalido 'user'"]);
+        exit;
+    }
+    $user = (int) $user;
 
-// Verificar conexión
-if ($mysqli->connect_errno) {
-    http_response_code(500);
-    echo json_encode(["error" => "DB connection failed"]);
-    exit;
+    $mysqli = new mysqli($ini['servername'], $ini['db_user'], $ini['db_password'], $crmConfig[$crm]['db']);
+
+    // Verificar conexión
+    if ($mysqli->connect_errno) {
+        http_response_code(500);
+        echo json_encode(["error" => "DB connection failed"]);
+        exit;
+    }
+
+    $stmt = $mysqli->prepare("
+        SELECT t.tag_id
+        FROM users u
+        JOIN template_tag t ON t.name = u.department
+        WHERE u.id = ?
+    ");
+
+    $stmt->bind_param("i", $user);
+    $stmt->execute();
+
+    $result = $stmt->get_result();
+    $row = $result->fetch_assoc();
+
+    $stmt->close();
+    $mysqli->close();
+
+    // Si no hay tag_id no podemos filtrar: cortamos aquí.
+    if (!$row) {
+        http_response_code(200);
+        echo json_encode(["error" => "no templates for the user"]);
+        exit;
+    }
+    $tagFilter = $row['tag_id'];
 }
-
-$stmt = $mysqli->prepare("
-    SELECT t.tag_id
-    FROM users u
-    JOIN template_tag t ON t.name = u.department
-    WHERE u.id = ?
-");
-
-$stmt->bind_param("i", $user);
-$stmt->execute();
-
-$result = $stmt->get_result();
-$row = $result->fetch_assoc();
-
-$stmt->close();
-$mysqli->close();
-
-// Si no hay tag_id no podemos filtrar: cortamos aquí.
-if (!$row) {
-    http_response_code(200);
-    echo json_encode(["error" => "no templates for the user"]);
-    exit;
-}
-$tagFilter = $row['tag_id'];
 
 $apiKey = $ini[$crmConfig[$crm]['ini_key']] ?? '';
 
@@ -102,10 +108,15 @@ if (!is_array($data)) {
     exit;
 }
 
-// Filtrar por el tag del user y solo categoria UTILITY
-$filtered = array_values(array_filter($data, function ($template) use ($tagFilter) {
-    return ($template['category'] ?? '') === 'UTILITY' &&
-        in_array($tagFilter, $template['tags'] ?? []);
+// ecl: solo categoria UTILITY. El resto: tag del user y UTILITY.
+$filtered = array_values(array_filter($data, function ($template) use ($tagFilter, $isEcl) {
+    if (($template['category'] ?? '') !== 'UTILITY') {
+        return false;
+    }
+    if ($isEcl) {
+        return true;
+    }
+    return in_array($tagFilter, $template['tags'] ?? []);
 }));
 
 // Dejar solo los campos requeridos
