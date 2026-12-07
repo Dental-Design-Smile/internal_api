@@ -116,6 +116,10 @@ foreach ($messages as $data) {
 
         $j_response = json_decode($response, true);
 
+        if ($crm = 'ecl'){
+            $userID = '-3';
+        }
+
         if (!empty($j_response['messageId'])) {
             $name = 'no name';
             $last_message = date('Y-m-d H:i:s');
